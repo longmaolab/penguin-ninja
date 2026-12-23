@@ -2,7 +2,9 @@
 
 A 2D parkour game with a blade. Play it at **https://sushigamelab.com/penguin-ninja/**
 
-One file, no build step, no network calls — open `index.html` in a browser and it runs.
+One file, no build step — open `index.html` in a browser and it runs. On
+sushigamelab.com it also sends each run's distance to the site's rankings; anywhere
+else, or when that service is down, it makes no network calls and plays the same.
 
 ## Moves
 
