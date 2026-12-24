@@ -580,8 +580,8 @@ function handleInput(dt){
   const wp = weapon();
   if (wp && wp.id === 'bow'){
     if (keys.fire && !busy() && p.reload <= 0 && p.ammo[p.weapon] > 0){
+      if (p.draw < BOW_DRAW_TIME && p.draw + dt >= BOW_DRAW_TIME) SFX.drawn();
       p.drawing = true; p.draw = Math.min(BOW_DRAW_TIME, p.draw + dt);
-      if (Math.abs(p.draw - BOW_DRAW_TIME) < dt) SFX.drawn();
     } else if (p.drawing){
       fire();                                  // release = loose the arrow
     }
