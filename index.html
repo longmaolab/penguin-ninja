@@ -913,10 +913,20 @@ function hurtPlayer(){
   burst(p.x+p.w/2, p.y+p.h/2, 14, '#ff8a8a');
   if (p.hp <= 0) gameOver();
 }
+function countRun(){
+  distance = Math.max(distance, p.x);
+  score = Math.max(score, Math.floor(distance/12) + kills*100);
+}
+function keepBest(){
+  countRun();
+  if (score <= best) return false;
+  best = score;
+  try { localStorage.setItem('penguinNinjaBest', String(best)); } catch(_){}
+  return true;
+}
 function gameOver(){
   p.dead = true; game.state = 'over'; game.overT = 0;
-  best = Math.max(best, score);
-  try { localStorage.setItem('penguinNinjaBest', String(best)); } catch(_){}
+  game.newBest = keepBest();
   SFX.over();
   window.Sushi?.over({ distance: Math.floor(distance/40) });          // the metres on the screen
 }
@@ -1108,7 +1118,7 @@ function fell(){
 // =====================================================================
 // GAME STATE
 // =====================================================================
-const game = { state:'title', t:0, overT:0, help:false, hintT:9 };
+const game = { state:'title', t:0, overT:0, newBest:false, help:false, hintT:9 };
 let score = 0, kills = 0, combo = 0, comboT = 0, best = 0, distance = 0;
 try { best = +(localStorage.getItem('penguinNinjaBest') || 0) || 0; } catch(_){}
 const cam = { x:0, y:0 };
@@ -1136,8 +1146,10 @@ function update(dt){
   }
   if (game.state === 'over'){
     game.overT += dt;
+    physics(dt);                                     // the penguin drops off the screen
     updateParts(dt);
-    shake = Math.max(0, shake - dt*40);
+    shake = Math.max(0, shake - dt*42);
+    flash = Math.max(0, flash - dt*3);
     if (game.overT > 0.6 && (hit.r || hit.space || hit.enter)) startRun();
     return;
   }
@@ -1157,6 +1169,7 @@ function update(dt){
     physics(s);
     left -= s;
   }
+  if (p.dead) return;                                // the run is counted: nothing more happens in it
 
   updateEnemies(dt);
   updateBolts(dt);
@@ -1166,8 +1179,7 @@ function update(dt){
   while (world.endX < p.x + 3200) pushChunk();
   if (world.chunkCount > 3) cullBehind(distance);
 
-  distance = Math.max(distance, p.x);
-  score = Math.max(score, Math.floor(distance/12) + kills*100);
+  countRun();
   if (comboT > 0){ comboT -= dt; if (comboT <= 0) combo = 0; }
   if (game.hintT > 0) game.hintT -= dt;
 
@@ -2093,7 +2105,7 @@ function drawOver(){
   ctx.font = '600 19px "Avenir Next", Arial';
   ctx.fillStyle = 'rgba(205,222,255,.8)';
   ctx.fillText(Math.floor(distance/40) + ' metres    ·    ' + kills + ' penguins down', W/2, 368);
-  if (score >= best && score > 0){
+  if (game.newBest){
     ctx.font = '700 20px "Avenir Next", Arial';
     ctx.fillStyle = '#ffd24d';
     ctx.fillText('NEW BEST', W/2, 406);
