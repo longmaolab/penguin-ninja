@@ -430,7 +430,7 @@ function updateEnemies(dt){
     s.vy += 240*dt;
     s.x += s.vx*dt; s.y += s.vy*dt;
     if (solidAtPoint(s.x, s.y)){ s.life = 0; burst(s.x, s.y, 6, '#bfe6ff'); }
-    if (!p.dead && p.iframe<=0 && rectsHit({x:s.x-6,y:s.y-6,w:12,h:12}, playerBox())){
+    if (!p.dead && !invuln() && rectsHit({x:s.x-6,y:s.y-6,w:12,h:12}, playerBox())){
       s.life = 0; hurtPlayer();
     }
   }
@@ -766,6 +766,7 @@ function resolveCombat(){
       if (ENEMY_DEF[e.type].aerialOnly || blockedBy(e, p.x + p.w/2)){
         e.hitT = 0.18; SFX.block(); shake = Math.max(shake,6);
         p.dash = 0; p.vx = -p.dashDir*380; p.vy = -240;
+        p.x = p.dashDir > 0 ? e.x - p.w : e.x + e.w;    // back outside, or the block itself would hurt
         for (let i=0;i<10;i++) spawn(p.x+p.w/2, p.y+p.h*0.5, -p.dashDir*rnd(80,320),
           rnd(-240,60), rnd(.2,.5), rnd(2,4), '#fff3c4', 'spark');
       } else {
