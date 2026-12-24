@@ -251,6 +251,7 @@ addEventListener('blur', lookAway);
 cv.addEventListener('blur', lookAway);
 document.addEventListener('visibilitychange', ()=>{ if (document.hidden) lookAway(); });
 addEventListener('pagehide', ()=>{ if (game.state === 'play') keepBest(); });
+addEventListener('pointerdown', e=>{ if (e.target.closest('body > :not(#wrap), html > :not(body)')) lookAway(); }, true);   // the site's bar
 addEventListener('mousedown', e=>{ if (e.target !== cv) e.preventDefault(); });   // the black edge takes no focus
 
 // Buttons are drawn like everything else; a frame notes where its own are.
@@ -2027,7 +2028,7 @@ function drawHUD(){
 
   drawWeaponStrip(30, 196);
 
-  if (p.gotFlash > 0 && p.gotName){
+  if (p.gotFlash > 0 && p.gotName && !p.dead){
     ctx.save();
     ctx.globalAlpha = clamp(p.gotFlash*1.4, 0, 1);
     ctx.textAlign = 'center';
