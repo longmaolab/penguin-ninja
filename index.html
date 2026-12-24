@@ -375,7 +375,7 @@ function makeEnemy(x, groundY, type){
 }
 function solidAtPoint(x,y){
   for (const s of world.solids){
-    if (s.kind === 'oneway') continue;
+    if (s.kind === 'oneway' || s.kind === 'gone') continue;
     if (x>=s.x && x<=s.x+s.w && y>=s.y && y<=s.y+s.h) return true;
   }
   return false;
@@ -417,7 +417,7 @@ function updateEnemies(dt){
     e.y += e.vy*dt;
     e.onGround = false;
     for (const s of world.solids){
-      if (e.x+e.w<=s.x || e.x>=s.x+s.w) continue;
+      if (s.kind === 'gone' || e.x+e.w<=s.x || e.x>=s.x+s.w) continue;
       if (e.y+e.h > s.y && e.y+e.h < s.y+s.h+20 && e.vy >= 0){
         e.y = s.y - e.h; e.vy = 0; e.onGround = true;
       }
@@ -1089,13 +1089,17 @@ function collideY(wasBottom){
 }
 function fell(){
   if (p.dead) return;
-  p.hp -= FALL_DMG; p.hpFlash = 0.4; combo = 0;
+  // the spikes on the way down have already taken their third: one fall, one hit
+  if (p.iframe <= 0){ p.hp -= FALL_DMG; p.hpFlash = 0.4; }
+  combo = 0;
   flash = 0.3; shake = Math.max(shake,14);
   SFX.hurt();
   if (p.hp <= 0){ gameOver(); return; }
   p.x = p.safeX; p.y = p.safeY - 60;
   p.vx = 0; p.vy = 0; p.iframe = 1.2;
   p.dash = p.roll = p.slam = p.slamHang = p.dive = 0;
+  // broken ice freezes over again, or a shattered bridge would leave no way on
+  for (const s of world.solids) if (s.kind === 'gone') s.kind = 'ice';
 }
 
 // =====================================================================
