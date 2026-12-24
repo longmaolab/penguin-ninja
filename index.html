@@ -232,6 +232,7 @@ addEventListener('keyup', e=>{
 // must not cost a run.
 function lookAway(){
   for (const k in keys) keys[k] = false;
+  p.drawing = false; p.draw = 0;                     // a half-drawn arrow stays in the quiver
   if (game.state === 'play') game.paused = true;
 }
 addEventListener('blur', lookAway);
@@ -516,7 +517,7 @@ const p = {
   safeX:100, safeY:GROUND_Y-P_H, safeT:0,
   buf:null, rollBuf:null,
   weapon:-1, owned:[], ammo:[0,0,0,0], fireCd:0, draw:0, drawing:false,
-  reload:0, dryFlash:0, gotFlash:0, gotName:'', chakramOut:0,
+  reload:0, dryFlash:0, dryWhy:'', gotFlash:0, gotName:'', chakramOut:0,
   trail:[],
 };
 const playerBox = ()=>({x:p.x, y:p.y, w:p.w, h:p.h});
@@ -617,7 +618,7 @@ function handleInput(dt){
     } else if (p.drawing){
       fire();                                  // release = loose the arrow
     }
-    if (hit.fire && p.ammo[p.weapon] <= 0){ p.dryFlash = 0.35; SFX.dry(); }
+    if (hit.fire && p.ammo[p.weapon] <= 0){ p.dryFlash = 0.6; p.dryWhy = 'OUT OF AMMO'; SFX.dry(); }
   } else if (hit.fire && !busy()){
     fire();
   }
@@ -689,9 +690,11 @@ function aimAngle(){
 function fire(){
   const wp = weapon();
   if (!wp || p.fireCd > 0 || p.reload > 0) return false;
-  const dry = p.ammo[p.weapon] <= 0
-           || (wp.id === 'chakram' && p.chakramOut > 0);   // you only own the one
-  if (dry){ p.dryFlash = 0.35; SFX.dry(); p.fireCd = 0.22; return false; }
+  const away = wp.id === 'chakram' && p.chakramOut > 0;    // you only own the one
+  if (away || p.ammo[p.weapon] <= 0){
+    p.dryFlash = 0.6; p.dryWhy = away ? 'WAIT FOR IT TO COME BACK' : 'OUT OF AMMO';
+    SFX.dry(); p.fireCd = 0.22; return false;
+  }
 
   p.ammo[p.weapon]--;
   p.fireCd = wp.cd;
@@ -875,9 +878,9 @@ function updateBolts(dt){
       }
     }
 
-    // terrain — a chakram bounces home instead of dying on a wall
-    if (b.life > 0 && solidAtPoint(b.x, b.y)){
-      if (b.kind === 'chakram' && !b.ret){ b.ret = true; b.hit.clear(); b.vx *= -0.4; b.vy *= -0.4; }
+    // terrain — a chakram bounces home instead of dying on a wall, and nothing stops it on the way
+    if (b.life > 0 && !b.ret && solidAtPoint(b.x, b.y)){
+      if (b.kind === 'chakram'){ b.ret = true; b.hit.clear(); b.vx *= -0.4; b.vy *= -0.4; }
       else {
         b.life = 0;
         burst(b.x, b.y, 5, WEAPONS[WI[b.kind]].tint);
@@ -1909,10 +1912,10 @@ function drawWeaponStrip(x, y){
     }
   }
   if (p.dryFlash > 0){
-    ctx.globalAlpha = p.dryFlash*1.8;
+    ctx.globalAlpha = Math.min(1, p.dryFlash*4);
     ctx.font = '700 12px "Avenir Next", Arial'; ctx.textAlign = 'left';
     ctx.fillStyle = '#ff7a8c';
-    ctx.fillText('OUT OF AMMO', x + order.length*62 + 6, y+26);
+    ctx.fillText(p.dryWhy, x + order.length*62 + 6, y+26);
     ctx.globalAlpha = 1;
   }
   ctx.textAlign = 'left';
