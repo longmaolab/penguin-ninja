@@ -21,6 +21,8 @@
   #wrap{position:fixed;inset:0;display:grid;place-items:center}
   canvas{width:min(100vw,calc(100vh * 16 / 9));height:auto;display:block;
     box-shadow:0 0 80px rgba(90,150,255,.18);touch-action:none;outline:none}
+  #wrap.tall{grid-template:100% / 100%}
+  .tall canvas{width:calc(100vh * 16 / 9)}      /* the first screen on a phone: its middle, as high as the phone */
 </style>
 <!-- the bar of sushigamelab.com: back, rankings, language, account. On any other site there is no such file, and the game plays without. -->
 <script src="/sushi.js" data-game="penguin-ninja" data-corner="bottom-right" data-needs="computer"></script>
@@ -40,6 +42,7 @@ const ctx = cv.getContext('2d');
 const W = 1280, H = 720;           // everything is drawn in these units, however many pixels there are
 let dots = 1;                      // pixels to a unit
 function fit(){
+  cv.parentNode.classList.toggle('tall', innerHeight > innerWidth && game.state === 'title');
   const want = clamp(cv.getBoundingClientRect().width * (window.devicePixelRatio || 1) / W, 1, 2);
   if (Math.abs(want - dots) < 0.01) return;
   dots = want;
@@ -125,8 +128,9 @@ const rgba = (hex,a)=>'rgba('+parseInt(hex.slice(1,3),16)+','+parseInt(hex.slice
 // AUDIO — tiny synth, no files
 // =====================================================================
 let actx = null, muted = false, noiseBuf = null;
+try { muted = !!localStorage.getItem('penguinNinjaMuted'); } catch(_){}
 function audioInit(){
-  if (actx) return;
+  if (actx){ if (actx.state === 'suspended') actx.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return;
   actx = new AC();
@@ -248,12 +252,25 @@ cv.addEventListener('blur', lookAway);
 document.addEventListener('visibilitychange', ()=>{ if (document.hidden) lookAway(); });
 addEventListener('pagehide', ()=>{ if (game.state === 'play') keepBest(); });
 addEventListener('mousedown', e=>{ if (e.target !== cv) e.preventDefault(); });   // the black edge takes no focus
-cv.addEventListener('pointerdown', ()=>{ audioInit(); cv.focus(); });
+
+// Buttons are drawn like everything else; a frame notes where its own are.
+let buttons = [], mouse = null;
+const at = e=>{ const r = cv.getBoundingClientRect();
+  return { x:(e.clientX - r.left)/r.width*W, y:(e.clientY - r.top)/r.height*H }; };
+const under = m => m && buttons.find(b=> Math.abs(m.x - b.x) < b.w/2 && Math.abs(m.y - b.y) < b.h/2);
+cv.addEventListener('pointermove', e=>{ mouse = e.pointerType === 'mouse' ? at(e) : null;
+  cv.style.cursor = under(mouse) ? 'pointer' : ''; });
+cv.addEventListener('pointerleave', ()=>{ mouse = null; });
+cv.addEventListener('pointerdown', e=>{ audioInit(); cv.focus(); under(at(e))?.act(); });
+function toggleMute(){
+  muted = !muted;
+  try { localStorage.setItem('penguinNinjaMuted', muted ? '1' : ''); } catch(_){}
+}
 
 // The keys that are not moves. While the moves list or the pause is up,
 // nothing gets through to the game behind it.
 function menuKeys(){
-  if (hit.m){ muted = !muted; if (!muted) audioInit(); }
+  if (hit.m) toggleMute();
   const ok = hit.esc || hit.space || hit.enter;
   if (game.help){
     if (hit.help || ok) game.help = false;
@@ -276,7 +293,7 @@ function menuKeys(){
 // chunks connect. Anything can happen in between.
 // =====================================================================
 const world = { solids:[], spikes:[], enemies:[], shots:[],
-                bolts:[], pickups:[], endX:0, chunkCount:0 };
+                bolts:[], pickups:[], marks:[], endX:0, chunkCount:0 };
 
 const S  = (x,y,w,h)=>({x,y,w,h,kind:'solid'});
 const OW = (x,y,w)  =>({x,y,w,h:18,kind:'oneway'});
@@ -294,12 +311,14 @@ const CHUNKS = [
 // 340px gap: a full-speed run-jump clears 344, so it barely goes — a
 // dash-jump makes it comfortable. Anything past ~350 is a plain dead end.
 { name:'dash gap', w:960, make:o=>({
+    marks:[{id:'gap', x:o+300, w:340}],
     solids:[GR(o,300), GR(o+640,320)],
     spikes:[SP(o+320,GROUND_Y+120,300)],
     pickups:[[o+470,GROUND_Y-150,'bow']],          // mid-air over the gap — earn it
     enemies:[[o+820,GROUND_Y,'thrower']] }) },
 
 { name:'roll tunnel', w:940, make:o=>({
+    marks:[{id:'tunnel', x:o+300, w:210}],
     solids:[GR(o,940), S(o+300,340,210,180)],   // 40px clearance: crouch or roll only
     enemies:[[o+420,GROUND_Y,'grunt'],[o+700,GROUND_Y,'grunt'],[o+830,GROUND_Y,'shield']] }) },
 
@@ -378,6 +397,7 @@ function pushChunk(forceIdx){
   (d.spikes  || []).forEach(s=>world.spikes.push(s));
   (d.enemies || []).forEach(e=>world.enemies.push(makeEnemy(e[0], e[1], e[2])));
   (d.pickups || []).forEach(q=>world.pickups.push(makePickup(q[0], q[1], q[2])));
+  world.marks.push(...(d.marks || []));
   world.endX += c.w;
   world.chunkCount++;
 }
@@ -392,6 +412,7 @@ function cullBehind(x){
   world.enemies = world.enemies.filter(e=>e.x + e.w > cut && !e.gone);
   world.shots   = world.shots.filter(s=>s.x > cut && s.life > 0);
   world.pickups = world.pickups.filter(q=>q.x > cut);
+  world.marks   = world.marks.filter(m=>m.x + m.w > cut);
   world.bolts   = world.bolts.filter(b=>{
     const keep = b.x > cut - 400 && b.life > 0;
     if (!keep && b.kind === 'chakram') p.chakramOut = Math.max(0, p.chakramOut - 1);
@@ -472,7 +493,7 @@ function updateEnemies(dt){
     s.x += s.vx*dt; s.y += s.vy*dt;
     if (solidAtPoint(s.x, s.y)){ s.life = 0; burst(s.x, s.y, 6, '#bfe6ff'); }
     if (!p.dead && !invuln() && rectsHit({x:s.x-6,y:s.y-6,w:12,h:12}, playerBox())){
-      s.life = 0; hurtPlayer();
+      s.life = 0; hurtPlayer('icicle');
     }
   }
 }
@@ -521,9 +542,9 @@ const p = {
   strike:0, strikeCd:0, strikeKind:'', struck:null,
   slam:0, slamHang:0, dive:0,
   iframe:0, hp:MAX_HP, hpGhost:MAX_HP, hpFlash:0, healFlash:0,
-  dead:false, anim:0, runT:0, sinceLand:0,
+  dead:false, runT:0,
   safeX:100, safeY:GROUND_Y-P_H, safeT:0,
-  buf:null, rollBuf:null,
+  buf:null, rollBuf:null, why:'',
   weapon:-1, owned:[], ammo:[0,0,0,0], fireCd:0, draw:0, drawing:false,
   reload:0, dryFlash:0, dryWhy:'', gotFlash:0, gotName:'', chakramOut:0,
   trail:[],
@@ -538,8 +559,8 @@ function resetPlayer(){
     crouch:false, roll:0, rollCd:0, dash:0, dashCd:0, airDash:1,
     strike:0, strikeCd:0, strikeKind:'', struck:null, slam:0, slamHang:0, dive:0,
     iframe:0, hp:MAX_HP, hpGhost:MAX_HP, hpFlash:0, healFlash:0,
-    dead:false, anim:0, runT:0, sinceLand:0,
-    safeX:100, safeY:GROUND_Y-P_H, safeT:0, buf:null, rollBuf:null,
+    dead:false, runT:0,
+    safeX:100, safeY:GROUND_Y-P_H, safeT:0, buf:null, rollBuf:null, why:'',
     weapon:-1, owned:[], ammo:[0,0,0,0], fireCd:0, draw:0, drawing:false,
     reload:0, dryFlash:0, gotFlash:0, gotName:'', chakramOut:0, trail:[],
   });
@@ -757,6 +778,7 @@ function strikeBox(){
 }
 function killEnemy(e, vx, vy){
   e.dead = true; e.vx = vx; e.vy = vy; e.deadT = 0;
+  learned[e.type] = true;
   combo++; comboT = 2.6;
   score += 100 * Math.min(combo, 12);
   kills++;
@@ -780,8 +802,7 @@ function killEnemy(e, vx, vy){
 function blockedBy(e, fromX){
   // armored enemies stop anything that comes at their face along the ground
   if (!ENEMY_DEF[e.type].armor) return false;
-  const facing = e.type === 'thrower' ? e.dir : e.dir;
-  return (fromX < e.x + e.w/2) === (facing < 0);
+  return (fromX < e.x + e.w/2) === (e.dir < 0);
 }
 function resolveCombat(){
   const box = strikeBox();
@@ -817,7 +838,7 @@ function resolveCombat(){
         killEnemy(e, p.dashDir*320, -260);
       }
     } else if (!invuln()){
-      hurtPlayer();
+      hurtPlayer(e.type);
     }
   }
 }
@@ -946,8 +967,9 @@ function shatter(s){
           rnd(.4,.9), rnd(3,7), '#cfeaff', 'shard');
   noise(0.24,0.20,2400,500);
 }
-function hurtPlayer(){
+function hurtPlayer(why){
   if (p.iframe > 0 || p.dead) return;
+  p.why = why;
   p.hp -= HIT_DMG; p.hpFlash = 0.4; p.iframe = 1.1; combo = 0;
   p.vx = -p.face * 300; p.vy = -380;
   p.dash = p.roll = p.slam = p.slamHang = p.dive = p.strike = 0;
@@ -1066,7 +1088,7 @@ function physics(dt){
 
   // ---- spikes & the void
   for (const s of world.spikes)
-    if (!invuln() && rectsHit(playerBox(), s)) hurtPlayer();
+    if (!invuln() && rectsHit(playerBox(), s)) hurtPlayer('fall');
   if (p.y > GROUND_Y + 560) fell();
 
   // ---- remember a place to come back to
@@ -1136,7 +1158,7 @@ function collideY(wasBottom){
         for (let i=0;i<8;i++) spawn(p.x+p.w/2+rnd(-12,12), p.y+p.h, rnd(-140,140), -rnd(20,120),
                                     rnd(.15,.4), rnd(2,4), '#eaf6ff', 'shard');
       }
-      p.vy = 0; p.sinceLand = 0;
+      p.vy = 0;
     } else if (p.vy < 0){
       p.y = s.y + s.h; p.vy = 0;
     }
@@ -1149,7 +1171,7 @@ function fell(){
   combo = 0;
   flash = 0.3; shake = Math.max(shake,14);
   SFX.hurt();
-  if (p.hp <= 0){ gameOver(); return; }
+  if (p.hp <= 0){ p.why = 'fall'; gameOver(); return; }
   p.x = p.safeX; p.y = p.safeY - 60;
   p.vx = 0; p.vy = 0; p.iframe = 1.2;
   p.dash = p.roll = p.slam = p.slamHang = p.dive = 0;
@@ -1171,7 +1193,7 @@ function startRun(){
   cv.focus();
   world.solids.length = 0; world.spikes.length = 0;
   world.enemies.length = 0; world.shots.length = 0;
-  world.bolts.length = 0; world.pickups.length = 0;
+  world.bolts.length = 0; world.pickups.length = 0; world.marks.length = 0;
   world.endX = 0; world.chunkCount = 0; lastChunk = -1;
   pushChunk(0);
   while (world.endX < 3200) pushChunk();
@@ -1180,6 +1202,7 @@ function startRun(){
   score = 0; kills = 0; combo = 0; comboT = 0; distance = 0;
   cam.x = 0; cam.y = 0;
   game.state = 'play'; game.hintT = 9;
+  fit();
   window.Sushi?.play();
 }
 
@@ -1196,7 +1219,8 @@ function update(dt){
     updateParts(dt);
     shake = Math.max(0, shake - dt*42);
     flash = Math.max(0, flash - dt*3);
-    if (game.overT > 0.6 && (hit.r || hit.space || hit.enter)) startRun();
+    // SPACE is also the blade: in full swing it must not skip the result
+    if (game.overT > 0.6 && (hit.r || hit.enter) || game.overT > 1.3 && hit.space) startRun();
     return;
   }
 
@@ -1285,7 +1309,7 @@ function drawBackground(dt){
   ctx.restore();
 
   // moon
-  const mx = 1010 - cam.x*0.02, my = 128;
+  const mx = (game.state === 'title' ? 1130 : 1010) - cam.x*0.02, my = 128;
   ctx.save();
   const mg = ctx.createRadialGradient(mx,my,10,mx,my,150);
   mg.addColorStop(0,'rgba(210,230,255,.30)'); mg.addColorStop(1,'rgba(210,230,255,0)');
@@ -1670,9 +1694,9 @@ function drawPickup(q){
   ctx.globalAlpha = 1;
   ctx.save(); ctx.rotate(q.t*1.1); weaponGlyph(q.id, 15); ctx.restore();
   // a weapon you already carry reads as ammo, not as a new toy
-  ctx.font = '700 10px "Avenir Next", Arial'; ctx.textAlign = 'center';
+  ctx.font = '700 14px "Avenir Next", Arial'; ctx.textAlign = 'center';
   ctx.fillStyle = wp.tint;
-  ctx.fillText(owned ? '+'+wp.pack : 'NEW', 0, 42);
+  ctx.fillText(owned ? '+'+wp.pack : 'NEW', 0, 46);
   ctx.restore();
 }
 function drawBolt(b){
@@ -1876,15 +1900,15 @@ function healthBar(x, y, w, h){
 // signal that you have nothing but the blade.
 function drawWeaponStrip(x, y){
   if (!p.owned.length){
-    ctx.font = '600 12px "Avenir Next", Arial'; ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(170,195,235,.5)';
+    ctx.font = '600 14px "Avenir Next", Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(190,212,250,.8)';
     ctx.fillText('BLADE ONLY — find a weapon', x, y+20);
     return;
   }
   const order = p.owned.slice().sort((a,b)=>a-b);
   order.forEach((wi,n)=>{
     const wp = WEAPONS[wi], live = wi === p.weapon, ammo = p.ammo[wi];
-    const bx = x + n*62, by = y, bw = 56, bh = 42;
+    const bx = x + n*62, by = y, bw = 56, bh = 48;
     ctx.fillStyle = live ? rgba(wp.tint,.16) : 'rgba(8,11,30,.6)';
     ctx.strokeStyle = live ? wp.tint : 'rgba(150,190,255,.22)';
     ctx.lineWidth = live ? 2.5 : 1.5;
@@ -1896,18 +1920,18 @@ function drawWeaponStrip(x, y){
     weaponGlyph(wp.id, 11, live ? wp.tint : '#9fb2d8');
     ctx.restore();
 
-    ctx.font = '700 11px "Avenir Next", Arial'; ctx.textAlign = 'center';
+    ctx.font = '700 13px "Avenir Next", Arial'; ctx.textAlign = 'center';
     ctx.fillStyle = ammo > 0 ? (live ? '#eaf2ff' : 'rgba(210,225,250,.7)') : 'rgba(255,120,140,.8)';
-    ctx.fillText(ammo > 0 ? '×'+ammo : 'EMPTY', bx+bw/2, by+36);
+    ctx.fillText(ammo > 0 ? '×'+ammo : 'EMPTY', bx+bw/2, by+41);
 
-    ctx.font = '700 9px "Avenir Next", Arial'; ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(170,195,235,.55)';
-    ctx.fillText(wp.key, bx+4, by+10);
+    ctx.font = '700 13px "Avenir Next", Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(190,212,250,.8)';
+    ctx.fillText(wp.key, bx+5, by+14);
   });
 
   const wp = weapon();
   if (wp){
-    const bx = x, by = y + 50;
+    const bx = x, by = y + 56;
     if (p.reload > 0){                       // crossbow crank
       ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(bx, by, 118, 5);
       ctx.fillStyle = wp.tint;
@@ -1921,12 +1945,22 @@ function drawWeaponStrip(x, y){
   }
   if (p.dryFlash > 0){
     ctx.globalAlpha = Math.min(1, p.dryFlash*4);
-    ctx.font = '700 12px "Avenir Next", Arial'; ctx.textAlign = 'left';
-    ctx.fillStyle = '#ff7a8c';
+    ctx.font = '700 15px "Avenir Next", Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = '#ff8d9c';
     ctx.fillText(p.dryWhy, x + order.length*62 + 6, y+26);
     ctx.globalAlpha = 1;
   }
   ctx.textAlign = 'left';
+}
+function button(label, x, y, w, h, act, main){
+  const b = { x, y, w, h, act }, over = mouse && Math.abs(mouse.x - x) < w/2 && Math.abs(mouse.y - y) < h/2;
+  buttons.push(b);
+  ctx.fillStyle = main ? (over ? '#ff4d5c' : '#e0303f') : (over ? 'rgba(90,120,210,.55)' : 'rgba(40,52,110,.72)');
+  ctx.strokeStyle = main ? '#ff8d97' : 'rgba(170,200,255,.4)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - w/2, y - h/2, w, h, 14); ctx.fill(); ctx.stroke();
+  ctx.font = '700 ' + (main ? 23 : 19) + 'px "Avenir Next", Arial'; ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, x, y + (main ? 8 : 7));
 }
 function panel(x,y,w,h,r){
   ctx.fillStyle = 'rgba(10,14,38,.72)';
@@ -1936,8 +1970,8 @@ function panel(x,y,w,h,r){
 function drawHUD(){
   ctx.textBaseline = 'alphabetic';
   healthBar(30, 32, 232, 20);
-  ctx.font = '700 12px "Avenir Next", Arial'; ctx.textAlign = 'left';
-  ctx.fillStyle = p.healFlash > 0 ? '#7dffa8' : 'rgba(190,215,255,.72)';
+  ctx.font = '700 14px "Avenir Next", Arial'; ctx.textAlign = 'left';
+  ctx.fillStyle = p.healFlash > 0 ? '#7dffa8' : 'rgba(205,225,255,.88)';
   ctx.fillText(p.healFlash > 0 ? 'KILL HEALS' : 'HEALTH', 274, 47);
 
   ctx.font = '700 30px "Avenir Next", Arial';
@@ -1954,13 +1988,13 @@ function drawHUD(){
   ctx.font = '600 15px "Avenir Next", Arial';
   ctx.fillStyle = 'rgba(190,210,255,.7)';
   ctx.fillText(kills + ' down', W-30, 74);
-  ctx.fillText('H  moves     M  ' + (muted?'unmute':'mute'), W-30, 98);
+  ctx.fillText('ESC  pause     H  moves', W-30, 98);
 
   if (combo > 1){
     const pop = clamp(comboT/2.6, 0, 1);
     ctx.save();
     ctx.translate(W/2, 96);
-    ctx.scale(1 + (1-pop)*0.0 + pop*0.12, 1 + pop*0.12);
+    ctx.scale(1 + pop*0.12, 1 + pop*0.12);
     ctx.textAlign = 'center';
     ctx.font = '800 44px "Avenir Next", Arial';
     ctx.fillStyle = combo >= 6 ? '#ffd24d' : '#eaf2ff';
@@ -1988,8 +2022,8 @@ function drawHUD(){
     ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(x, y, 84, 6);
     ctx.fillStyle = c[2] ? '#7fd4ff' : 'rgba(180,200,230,.4)';
     ctx.fillRect(x, y, 84*clamp(c[1],0,1), 6);
-    ctx.font = '700 11px "Avenir Next", Arial'; ctx.textAlign = 'left';
-    ctx.fillStyle = 'rgba(190,215,255,.75)';
+    ctx.font = '700 13px "Avenir Next", Arial'; ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(205,225,255,.85)';
     ctx.fillText(c[0], x+92, y+7);
   });
 
@@ -2005,16 +2039,44 @@ function drawHUD(){
     ctx.restore();
   }
 
-  if (game.hintT > 0){
-    ctx.globalAlpha = clamp(game.hintT/2.5, 0, 1);
-    ctx.textAlign = 'center';
-    ctx.font = '600 17px "Avenir Next", Arial';
-    ctx.fillStyle = '#dbe8ff';
-    ctx.fillText('WASD move · SPACE blade · kills heal you, so keep killing · H for the full list',
-                 W/2, H-38);
-    ctx.globalAlpha = 1;
+  const word = game.state !== 'play' ? '' : lesson() ||
+    (game.hintT > 0 ? 'A D run · W jump · S duck · SPACE blade · every kill heals you' : '');
+  if (word){
+    ctx.font = '600 19px "Avenir Next", Arial'; ctx.textAlign = 'center';
+    const w = ctx.measureText(word).width + 48;
+    panel(W/2 - w/2, H-72, w, 44, 22);
+    ctx.fillStyle = '#eaf2ff';
+    ctx.fillText(word, W/2, H-43);
   }
 }
+
+// ---- a word of advice --------------------------------------------------
+// What to do about the thing just ahead, until it has been done once.
+const LESSONS = {
+  shield: 'A shield stops the blade.  Jump, keep W held, press SPACE: come down on it',
+  heavy : 'Too much armour for the blade.  Jump, keep W held, press SPACE: come down on it',
+  tunnel: 'Low roof.  Hold D, press S: roll under it',
+  gap   : 'A wide gap.  D + SPACE to dash, then W at once',
+};
+const learned = Object.create(null);
+function lesson(){
+  for (const m of world.marks){
+    if (p.x > m.x + m.w) learned[m.id] = true;
+    else if (!learned[m.id] && m.x - p.x < 620) return LESSONS[m.id];
+  }
+  for (const e of world.enemies)
+    if (LESSONS[e.type] && !learned[e.type] && !e.dead && e.x > p.x - 60 && e.x < p.x + 560) return LESSONS[e.type];
+  return '';
+}
+// the same advice when it is what ended the run
+const LAST = {
+  grunt  : 'A grunt ran into you.  Press SPACE as soon as one is close',
+  thrower: 'You ran into a thrower.  Press SPACE as soon as one is close',
+  shield : 'A shield got you.  Jump, keep W held, press SPACE: come down on it',
+  heavy  : 'A heavy got you.  Jump, keep W held, press SPACE: come down on it',
+  icicle : 'An icicle hit you.  Roll under the next one: hold D, press S',
+  fall   : 'You fell.  Dash first, then jump: D + SPACE, then W at once',
+};
 
 const MOVES = [
   ['A / D',              'run'],
@@ -2031,80 +2093,75 @@ const MOVES = [
   ['1 2 3 4  /  K',      'pick a weapon  ·  K cycles what you are carrying'],
 ];
 const FOES = [
-  ['#1d2244', 'Grunt',   'any hit kills'],
-  ['#26204a', 'Shield',  'blocks the front — slam, dive, or hit its back'],
-  ['#2a1f42', 'Heavy',   'armoured — only slam and dive get through'],
-  ['#1d2244', 'Thrower', 'throws icicles — any hit kills'],
+  ['grunt',   'Grunt',   'any hit kills'],
+  ['shield',  'Shield',  'blocks the front — slam, dive, or hit its back'],
+  ['heavy',   'Heavy',   'armoured — only slam and dive get through'],
+  ['thrower', 'Thrower', 'throws icicles — any hit kills'],
 ];
 function drawHelp(){
-  ctx.fillStyle = 'rgba(6,9,26,.9)'; ctx.fillRect(0,0,W,H);
-  panel(150, 40, W-300, H-72, 18);
+  buttons = [];                                      // the ones of the screen behind it
+  ctx.fillStyle = 'rgba(6,9,26,.94)'; ctx.fillRect(0,0,W,H);
+  panel(76, 60, W-152, H-76, 18);
+  const L = 112, R = 664;                            // the two columns
+  const say = (font, color, text, x, y)=>{ ctx.font = font + ' "Avenir Next", Arial'; ctx.fillStyle = color; ctx.fillText(text, x, y); };
   ctx.textAlign = 'left';
-  ctx.font = '800 32px "Avenir Next", Arial';
-  ctx.fillStyle = '#eaf2ff';
-  ctx.fillText('MOVES', 200, 104);
+  say('800 28px', '#eaf2ff', 'MOVES', L, 102);
 
   MOVES.forEach((m,i)=>{
-    const y = 136 + i*27;
+    const y = 134 + i*25;
     ctx.font = '700 16px "SF Mono", Menlo, monospace';
     ctx.fillStyle = '#7fd4ff';
-    ctx.fillText(m[0], 200, y);
-    ctx.font = '500 15px "Avenir Next", Arial';
-    ctx.fillStyle = 'rgba(226,236,255,.88)';
-    ctx.fillText(m[1], 452, y);
+    ctx.fillText(m[0], L, y);
+    say('500 16px', 'rgba(230,239,255,.95)', m[1], L + 232, y);
   });
 
-  ctx.font = '700 15px "Avenir Next", Arial';
-  ctx.fillStyle = '#7dffa8';
-  ctx.fillText('Every kill heals you.', 200, 466);
-  ctx.font = '500 14px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(226,236,255,.8)';
-  ctx.fillText('Three hits still end a run — running away only delays it.', 352, 466);
-  ctx.font = '700 15px "Avenir Next", Arial';
-  ctx.fillStyle = '#ffd76a';
-  ctx.fillText('Weapons are found, never given.', 200, 490);
-  ctx.font = '500 14px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(226,236,255,.8)';
-  ctx.fillText('Ammo comes only from more pickups — the blade never runs out.', 452, 490);
+  say('700 15px', '#7dffa8', 'Every kill heals you.', L, 446);
+  say('500 15px', 'rgba(226,236,255,.88)', 'Three hits still end a run — running away only delays it.', L + 262, 446);
+  say('700 15px', '#ffd76a', 'Weapons are found, never given.', L, 471);
+  say('500 15px', 'rgba(226,236,255,.88)', 'Ammo comes only from more pickups — the blade never runs out.', L + 262, 471);
 
   // the four weapons, drawn with the exact shape you'll see on the ground
   WEAPONS.forEach((wp,i)=>{
-    const x = 200 + (i%2)*470, y = 528 + Math.floor(i/2)*32;
-    ctx.save(); ctx.translate(x+11, y-4); weaponGlyph(wp.id, 10); ctx.restore();
-    ctx.font = '700 14px "Avenir Next", Arial'; ctx.fillStyle = wp.tint;
-    ctx.fillText(wp.name, x+28, y);
-    ctx.font = '500 12px "Avenir Next", Arial'; ctx.fillStyle = 'rgba(200,215,245,.72)';
-    ctx.fillText(wp.blurb, x+140, y);
+    const x = i%2 ? R : L, y = 511 + Math.floor(i/2)*28;
+    ctx.save(); ctx.translate(x+11, y-5); weaponGlyph(wp.id, 10); ctx.restore();
+    say('700 15px', wp.tint, wp.name, x+30, y);
+    say('500 14px', 'rgba(210,224,250,.88)', wp.blurb, x+152, y);
   });
 
-  ctx.font = '800 17px "Avenir Next", Arial';
-  ctx.fillStyle = '#eaf2ff';
-  ctx.fillText('WHO YOU MEET', 200, 616);
-  FOES.forEach((f,i)=>{
-    const x = 200 + (i%2)*470, y = 644 + Math.floor(i/2)*26;
-    ctx.fillStyle = f[0];
-    ctx.beginPath(); ctx.arc(x+8, y-5, 8, 0, 7); ctx.fill();
-    ctx.fillStyle = '#ff5a5a';
-    ctx.beginPath(); ctx.arc(x+10.5, y-6, 2, 0, 7); ctx.fill();
-    ctx.font = '700 14px "Avenir Next", Arial'; ctx.fillStyle = '#eaf2ff';
-    ctx.fillText(f[1], x+24, y);
-    ctx.font = '500 12px "Avenir Next", Arial'; ctx.fillStyle = 'rgba(200,215,245,.72)';
-    ctx.fillText(f[2], x+96, y);
+  say('800 18px', '#eaf2ff', 'WHO YOU MEET', L, 588);
+  FOES.forEach((f,i)=>{                              // the penguins themselves, so you know them when they come
+    const x = i%2 ? R : L, y = 626 + Math.floor(i/2)*44, d = ENEMY_DEF[f[0]];
+    ctx.save(); ctx.translate(x+18, y+8); ctx.scale(24/d.w, 24/d.w);
+    drawEnemy({ type:f[0], x:-d.w/2, y:-d.h, w:d.w, h:d.h, dir:1, anim:0, hitT:0 });
+    ctx.restore();
+    say('700 15px', '#eaf2ff', f[1], x+48, y);
+    say('500 14px', 'rgba(210,224,250,.88)', f[2], x+120, y);
   });
 
-  ctx.textAlign = 'right';
-  ctx.font = '600 14px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(180,205,255,.6)';
-  ctx.fillText('H or ESC to close', W-200, 104);
+  button('CLOSE  H', W-160, 92, 124, 40, ()=>{ game.help = false; });
   ctx.textAlign = 'left';
 }
 
+// No keyboard, no game: a phone gets to see the first screen and why it stops there.
+const noKeys = matchMedia('(any-hover:none) and (any-pointer:coarse)').matches;
 function drawTitle(){
   ctx.textAlign = 'center';
-  const t = game.t;
+  const t = game.t, room = Math.min(W, innerWidth/cv.getBoundingClientRect().width*W) - 40;    // what a tall phone shows of it
+  // the penguin runs over the same snow you will
+  const off = t*170, floor = 470;
+  ctx.save(); ctx.translate(-off, 0);
+  for (let x = Math.floor(off/1600)*1600; x < off + W; x += 1600) drawPlatform({ x, y:floor, w:1600, h:260, kind:'solid' });
+  ctx.restore();
   ctx.save();
-  ctx.translate(W/2, 240 + Math.sin(t*1.6)*7);
+  ctx.translate(W/2, floor); ctx.scale(2.5, 2.5);
+  drawPenguin(-P_W/2, -P_H, P_H, 1, {run:t*0.8, vx:420, look:1});
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(W/2, 220 + Math.sin(t*1.6)*6);
   ctx.font = '800 92px "Avenir Next", Arial';
+  const k = Math.min(1, room/ctx.measureText('PENGUIN NINJA').width);
+  ctx.scale(k, k);
   ctx.fillStyle = '#0b0e26';
   ctx.fillText('PENGUIN NINJA', 5, 5);
   const g = ctx.createLinearGradient(-360,-60,360,40);
@@ -2114,25 +2171,39 @@ function drawTitle(){
   ctx.restore();
 
   ctx.font = '600 21px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(215,232,255,.8)';
-  ctx.fillText('a parkour game with a blade', W/2, 296);
+  ctx.fillStyle = 'rgba(225,238,255,.92)';
+  ctx.fillText('a parkour game with a blade', W/2, 272);
 
-  drawPenguin(W/2 - P_W/2, 380, P_H, 1, {run:t*1.4, vx:-200, look:1});
-
-  ctx.font = '700 24px "Avenir Next", Arial';
-  ctx.globalAlpha = 0.6 + 0.4*Math.abs(Math.sin(t*2.6));
-  ctx.fillStyle = '#eaf2ff';
-  ctx.fillText('PRESS  SPACE', W/2, 520);
-  ctx.globalAlpha = 1;
-
-  ctx.font = '500 16px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(190,212,255,.6)';
-  ctx.fillText('H — move list      M — sound', W/2, 560);
-  if (best > 0){
-    ctx.font = '600 17px "Avenir Next", Arial';
-    ctx.fillStyle = 'rgba(255,215,110,.85)';
-    ctx.fillText('BEST  ' + String(best).padStart(6,'0'), W/2, 600);
+  if (noKeys){
+    ctx.font = '700 19px "Avenir Next", Arial';
+    ctx.fillStyle = '#eaf2ff';
+    ctx.fillText('Made for a keyboard:', W/2, 556);
+    ctx.fillText('play it on a computer', W/2, 584);
+  } else {
+    button('PRESS  SPACE', W/2, 542, 236, 56, startRun, true);
+    ctx.font = '600 18px "Avenir Next", Arial';
+    ctx.fillStyle = 'rgba(225,238,255,.92)';
+    ctx.fillText('A D run     W jump     S duck     SPACE blade', W/2, 606);
+    button('MOVES  H', W/2 - 96, 652, 176, 44, ()=>{ game.help = true; });
+    button(muted ? 'SOUND OFF  M' : 'SOUND ON  M', W/2 + 96, 652, 176, 44, toggleMute);
   }
+  if (best > 0){
+    ctx.font = '600 18px "Avenir Next", Arial'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,215,110,.95)';
+    ctx.fillText('BEST  ' + String(best).padStart(6,'0'), W/2, 304);
+  }
+}
+
+function drawPause(){
+  ctx.fillStyle = 'rgba(6,9,26,.74)'; ctx.fillRect(0,0,W,H);
+  ctx.textAlign = 'center';
+  ctx.font = '800 56px "Avenir Next", Arial';
+  ctx.fillStyle = '#eaf2ff';
+  ctx.fillText('PAUSED', W/2, 226);
+  button('GO ON  SPACE', W/2, 306, 280, 56, ()=>{ game.paused = false; }, true);
+  button('START AGAIN  R', W/2, 376, 280, 50, startRun);
+  button('MOVES  H', W/2, 438, 280, 50, ()=>{ game.help = true; });
+  button(muted ? 'SOUND OFF  M' : 'SOUND ON  M', W/2, 500, 280, 50, toggleMute);
 }
 
 function drawOver(){
@@ -2142,31 +2213,25 @@ function drawOver(){
   ctx.textAlign = 'center';
   ctx.font = '800 66px "Avenir Next", Arial';
   ctx.fillStyle = '#ff6b7d';
-  ctx.fillText('DOWN', W/2, 250);
+  ctx.fillText('DOWN', W/2, 224);
 
-  ctx.font = '700 40px "Avenir Next", Arial';
-  ctx.fillStyle = '#eaf2ff';
-  ctx.fillText(String(score).padStart(6,'0'), W/2, 330);
-
-  ctx.font = '600 19px "Avenir Next", Arial';
-  ctx.fillStyle = 'rgba(205,222,255,.8)';
-  ctx.fillText(Math.floor(distance/40) + ' metres    ·    ' + kills + ' penguins down', W/2, 368);
-  if (game.newBest){
-    ctx.font = '700 20px "Avenir Next", Arial';
-    ctx.fillStyle = '#ffd24d';
-    ctx.fillText('NEW BEST', W/2, 406);
-  } else {
-    ctx.font = '600 17px "Avenir Next", Arial';
-    ctx.fillStyle = 'rgba(255,215,110,.75)';
-    ctx.fillText('best ' + String(best).padStart(6,'0'), W/2, 406);
-  }
-  if (game.overT > 0.6){
-    ctx.globalAlpha = 0.6 + 0.4*Math.abs(Math.sin(game.t*3));
-    ctx.font = '700 23px "Avenir Next", Arial';
+  if (LAST[p.why]){
+    ctx.font = '600 20px "Avenir Next", Arial';
     ctx.fillStyle = '#eaf2ff';
-    ctx.fillText('R  to go again', W/2, 486);
-    ctx.globalAlpha = 1;
+    ctx.fillText(LAST[p.why], W/2, 270);
   }
+
+  ctx.font = '700 44px "Avenir Next", Arial';
+  ctx.fillStyle = '#eaf2ff';
+  ctx.fillText(String(score).padStart(6,'0'), W/2, 348);
+
+  ctx.font = '600 22px "Avenir Next", Arial';
+  ctx.fillStyle = 'rgba(215,230,255,.92)';
+  ctx.fillText(Math.floor(distance/40) + ' metres    ·    ' + kills + ' penguins down', W/2, 390);
+  ctx.font = '700 20px "Avenir Next", Arial';
+  ctx.fillStyle = '#ffd24d';
+  ctx.fillText(game.newBest ? 'NEW BEST' : 'best ' + String(best).padStart(6,'0'), W/2, 428);
+  if (game.overT > 0.6) button('R  to go again', W/2, 500, 236, 56, startRun, true);
 }
 
 // =====================================================================
@@ -2179,6 +2244,7 @@ function frame(now){
 
   menuKeys();
   update(dt);
+  buttons = [];
 
   // ---- draw
   ctx.setTransform(dots,0,0,dots,0,0);
@@ -2197,6 +2263,7 @@ function frame(now){
     ctx.restore();
     drawHUD();
     if (game.state === 'over') drawOver();
+    else if (game.paused) drawPause();
   }
 
   if (flash > 0){

@@ -22,7 +22,8 @@ else, or when that service is down, it makes no network calls and plays the same
 | `J` | throw / shoot · hold to draw the bow |
 | `W`/`S` + `J` | aim up or down |
 | `1` `2` `3` `4` / `K` | pick a weapon |
-| `H` · `M` · `R` | moves list · mute · restart |
+| `ESC` / `P` | pause (looking away pauses too) |
+| `H` · `M` · `R` | moves list · sound · restart |
 
 ## How it's meant to play
 
