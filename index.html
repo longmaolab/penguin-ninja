@@ -37,7 +37,15 @@
 
 const cv  = document.getElementById('c');
 const ctx = cv.getContext('2d');
-const W = 1280, H = 720;
+const W = 1280, H = 720;           // everything is drawn in these units, however many pixels there are
+let dots = 1;                      // pixels to a unit
+function fit(){
+  const want = clamp(cv.getBoundingClientRect().width * (window.devicePixelRatio || 1) / W, 1, 2);
+  if (Math.abs(want - dots) < 0.01) return;
+  dots = want;
+  cv.width = Math.round(W*dots); cv.height = Math.round(H*dots);
+}
+addEventListener('resize', fit);
 const GROUND_Y = 560;              // world y of the default floor surface
 
 // ---------- tuning -----------------------------------------------------
@@ -983,8 +991,7 @@ function physics(dt){
   if (p.strike > 0) p.strike = Math.max(0, p.strike - dt);
   if (p.roll   > 0) p.roll   = Math.max(0, p.roll - dt);
   if (p.dash   > 0) p.dash   = Math.max(0, p.dash - dt);
-  p.sinceLand += dt;
-
+  if (p.onGround && Math.abs(p.vx) > 40) p.runT += dt;
   // hitbox height: crouch and roll duck under things
   const low = p.crouch || p.roll > 0;
   const wantH = low ? P_H_LOW : P_H;
@@ -1700,10 +1707,11 @@ function drawBolt(b){
 }
 
 function drawWorld(){
-  for (const s of world.solids) drawPlatform(s);
-  for (const s of world.spikes) drawSpikes(s);
-  for (const q of world.pickups) drawPickup(q);
-  for (const e of world.enemies) drawEnemy(e);
+  const seen = (x, w) => x < cam.x + W + 80 && x + w > cam.x - 80;
+  for (const s of world.solids)  if (seen(s.x, s.w)) drawPlatform(s);
+  for (const s of world.spikes)  if (seen(s.x, s.w)) drawSpikes(s);
+  for (const q of world.pickups) if (seen(q.x - 42, 84)) drawPickup(q);
+  for (const e of world.enemies) if (seen(e.x, e.w)) drawEnemy(e);
   for (const b of world.bolts) drawBolt(b);
 
   for (const s of world.shots){
@@ -1772,7 +1780,7 @@ function drawWorld(){
       drawPenguin(p.x, p.y, p.h, p.face, {
         low : p.crouch || rolling || p.slam>0,
         air : !p.onGround,
-        run : p.onGround && Math.abs(p.vx) > 40 && !p.crouch ? (p.runT += 0.016, p.runT) : 0,
+        run : p.onGround && Math.abs(p.vx) > 40 && !p.crouch ? p.runT : 0,
         rot, vx:p.vx, look: p.face, dead:p.dead,
         armFront: p.strike>0 ? -1.2 : (p.dive>0 ? -2.2 : (p.slam>0 ? -2.6 : null)),
         armBack : p.dive>0 ? 2.0 : (p.slam>0 ? 2.4 : null),
@@ -2173,7 +2181,7 @@ function frame(now){
   update(dt);
 
   // ---- draw
-  ctx.setTransform(1,0,0,1,0,0);
+  ctx.setTransform(dots,0,0,dots,0,0);
   drawBackground(dt);
 
   const still = game.help || (game.paused && game.state === 'play');
@@ -2205,6 +2213,7 @@ function frame(now){
   for (const k in hit) hit[k] = false;
   requestAnimationFrame(frame);
 }
+fit();
 cv.focus();
 requestAnimationFrame(frame);
 </script>
