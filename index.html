@@ -344,8 +344,9 @@ function pushChunk(forceIdx){
 function makePickup(x, y, id){
   return { x, y, baseY:y, id, t:0, phase:(x*0.013)%6.28 };
 }
+const BACK = 900;                  // how far back you can walk from your furthest point
 function cullBehind(x){
-  const cut = x - 900;
+  const cut = x - BACK - 700;      // the rest is still on the screen when you stand there
   world.solids  = world.solids.filter(s=>s.x + s.w > cut);
   world.spikes  = world.spikes.filter(s=>s.x + s.w > cut);
   world.enemies = world.enemies.filter(e=>e.x + e.w > cut && !e.gone);
@@ -994,6 +995,8 @@ function physics(dt){
   const wasBottom = p.y + p.h;
   p.x += p.vx*dt;
   collideX();
+  const edge = Math.max(0, distance - BACK);       // no ground is left behind this
+  if (p.x < edge){ p.x = edge; p.vx = Math.max(0, p.vx); }
   p.y += p.vy*dt;
   collideY(wasBottom);
 
@@ -1161,7 +1164,7 @@ function update(dt){
   updateParts(dt);
 
   while (world.endX < p.x + 3200) pushChunk();
-  if (world.chunkCount > 3) cullBehind(p.x);
+  if (world.chunkCount > 3) cullBehind(distance);
 
   distance = Math.max(distance, p.x);
   score = Math.max(score, Math.floor(distance/12) + kills*100);
