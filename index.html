@@ -206,6 +206,7 @@ function keyName(e){
                                                      // that one on its own and it
                                                      // popped the panel mid-run
     case 'KeyM':                    return 'm';
+    case 'KeyP':                    return 'pause';
     case 'Escape':                  return 'esc';
     case 'Enter':                   return 'enter';
   }
@@ -213,7 +214,7 @@ function keyName(e){
 }
 addEventListener('keydown', e=>{
   const k = keyName(e);
-  if (!k) return;
+  if (!k || e.metaKey || e.ctrlKey || e.altKey) return;      // Cmd+R and the like are the browser's
   e.preventDefault();
   audioInit();
   if (!keys[k]) hit[k] = true;
@@ -227,8 +228,38 @@ addEventListener('keyup', e=>{
   if (k === 'w' && game.state === 'play' && p.vy < 0 && !p.slam && !p.dive)
     p.vy *= JUMP_CUT;                                  // variable jump height
 }, {passive:false});
-addEventListener('blur', ()=>{ for (const k in keys) keys[k] = false; });
+// Looking away — another window, another tab, or a button of the site's bar —
+// must not cost a run.
+function lookAway(){
+  for (const k in keys) keys[k] = false;
+  if (game.state === 'play') game.paused = true;
+}
+addEventListener('blur', lookAway);
+cv.addEventListener('blur', lookAway);
+document.addEventListener('visibilitychange', ()=>{ if (document.hidden) lookAway(); });
+addEventListener('pagehide', ()=>{ if (game.state === 'play') keepBest(); });
+addEventListener('mousedown', e=>{ if (e.target !== cv) e.preventDefault(); });   // the black edge takes no focus
 cv.addEventListener('pointerdown', ()=>{ audioInit(); cv.focus(); });
+
+// The keys that are not moves. While the moves list or the pause is up,
+// nothing gets through to the game behind it.
+function menuKeys(){
+  if (hit.m){ muted = !muted; if (!muted) audioInit(); }
+  const ok = hit.esc || hit.space || hit.enter;
+  if (game.help){
+    if (hit.help || ok) game.help = false;
+  } else if (hit.help){
+    game.help = true;
+  } else if (game.state === 'play' && game.paused){
+    if (hit.r) startRun();
+    else if (hit.pause || ok) game.paused = false;
+  } else {
+    if (game.state === 'play' && hit.r) startRun();
+    else if (game.state === 'play' && (hit.esc || hit.pause)) game.paused = true;
+    return;
+  }
+  for (const k in hit) hit[k] = false;
+}
 
 // =====================================================================
 // WORLD — hand-built chunks, endlessly stitched
@@ -445,6 +476,7 @@ function oneWayUnder(x,y){
 // =====================================================================
 // PARTICLES / FX
 // =====================================================================
+const SHAKE = 0.45;                // of the numbers in the moves: felt, but the eye keeps its place
 let parts = [], shake = 0, hitstop = 0, flash = 0, ring = null;
 function spawn(x,y,vx,vy,life,size,color,kind){
   if (parts.length > 700) return;
@@ -1118,12 +1150,15 @@ function fell(){
 // =====================================================================
 // GAME STATE
 // =====================================================================
-const game = { state:'title', t:0, overT:0, newBest:false, help:false, hintT:9 };
+const game = { state:'title', t:0, overT:0, newBest:false, help:false, paused:false, hintT:9 };
 let score = 0, kills = 0, combo = 0, comboT = 0, best = 0, distance = 0;
 try { best = +(localStorage.getItem('penguinNinjaBest') || 0) || 0; } catch(_){}
 const cam = { x:0, y:0 };
 
 function startRun(){
+  if (game.state === 'play') keepBest();             // R in the middle of a good run
+  game.help = game.paused = false;
+  cv.focus();
   world.solids.length = 0; world.spikes.length = 0;
   world.enemies.length = 0; world.shots.length = 0;
   world.bolts.length = 0; world.pickups.length = 0;
@@ -1139,6 +1174,7 @@ function startRun(){
 }
 
 function update(dt){
+  if (game.help || (game.paused && game.state === 'play')) return;
   game.t += dt;
   if (game.state === 'title'){
     if (hit.space || hit.enter || hit.w) startRun();
@@ -1154,7 +1190,6 @@ function update(dt){
     return;
   }
 
-  if (game.help) { updateParts(dt); return; }
 
   captureIntent();                       // before the hitstop gate, always
   if (hitstop > 0){ hitstop -= dt; updateParts(dt*0.25); return; }
@@ -2131,19 +2166,16 @@ function frame(now){
   const dt = clamp((now - last)/1000, 0, 0.05);   // never negative, never a huge catch-up leap
   last = now;
 
-  if (hit.m){ muted = !muted; if (!muted) audioInit(); }
-  if (hit.help) game.help = !game.help;
-  if (hit.esc && game.help) game.help = false;
-  if (hit.r && game.state === 'play') startRun();
-
+  menuKeys();
   update(dt);
 
   // ---- draw
   ctx.setTransform(1,0,0,1,0,0);
   drawBackground(dt);
 
-  const sx = shake ? rnd(-shake, shake) : 0;
-  const sy = shake ? rnd(-shake, shake) : 0;
+  const still = game.help || (game.paused && game.state === 'play');
+  const sx = shake && !still ? rnd(-shake, shake)*SHAKE : 0;
+  const sy = shake && !still ? rnd(-shake, shake)*SHAKE : 0;
 
   if (game.state === 'title'){
     drawTitle();
