@@ -1231,13 +1231,11 @@ function update(dt){
   handleInput(dt);
 
   // fixed-step physics so fast moves never tunnel
-  const step = 1/120;
-  let left = Math.min(dt, 0.05);
-  while (left > 0){
-    const s = Math.min(step, left);
-    physics(s);
-    left -= s;
-  }
+  // even steps: a crumb of time left over at the end moves nobody, so nothing
+  // touches the ground in it, and a standing penguin would count as airborne
+  if (dt <= 0) return;
+  const steps = Math.ceil(dt*120 - 0.01);
+  for (let i=0;i<steps;i++) physics(dt/steps);
   if (p.dead) return;                                // the run is counted: nothing more happens in it
 
   updateEnemies(dt);
